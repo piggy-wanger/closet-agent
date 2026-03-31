@@ -1,4 +1,4 @@
-# 电子衣柜（Magic Closet）— 环境变量清单
+# 电子衣柜（closet-agent）— 环境变量清单
 
 > 日期：2026-03-31  
 > 状态：R2 ✅ 已验证 | 智谱 ✅ 已有 | iLoveAPI ✅ 已验证 | Resend ✅ 已验证

@@ -1,4 +1,4 @@
-# 电子衣柜（Magic Closet）开发工作流
+# 电子衣柜（closet-agent）开发工作流
 
 > 基于 docs/ 下已有文档（specification.md、architecture.md、review.md、tasks.md、environment.md）执行。
 

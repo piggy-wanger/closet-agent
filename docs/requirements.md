@@ -1,4 +1,4 @@
-# 电子衣柜（Magic Closet）— 需求说明
+# 电子衣柜（closet-agent）— 需求说明
 
 ## 1. 需求背景
 

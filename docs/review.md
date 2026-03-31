@@ -1,4 +1,4 @@
-# 电子衣柜（Magic Closet）— 架构方案评审汇总
+# 电子衣柜（closet-agent）— 架构方案评审汇总
 
 > 日期：2026-03-31  
 > 评审方：Claude Code + Codex  
