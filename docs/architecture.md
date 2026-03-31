@@ -1,9 +1,10 @@
 # 电子衣柜（Magic Closet）— 技术架构方案
 
-> 版本：V1.0  
+> 版本：V1.1  
 > 日期：2026-03-31  
 > 配套规范：specification.md V1.1  
-> 状态：待评审
+> 评审记录：review.md  
+> 状态：AI 服务已确认（iLoveAPI + 智谱），可进入任务拆解执行
 
 ---
 
@@ -45,8 +46,8 @@
 ├─────┼────┼────┼────┼────┼────┼─────────────────┤
 │     │    │    │    │    │    │   External      │
 │  ┌──▼──┐┌▼──┐┌▼──┐┌▼──┐┌▼──┐┌▼──────┐        │
-│  │Postg││ R2 ││SMS ││RmBg││MCP  ││GLM    │        │
-│  │resql││    ││    ││    ││识别  ││推荐   │        │
+│  │Postg││ R2 ││Mail││RmBg││识别  ││GLM    │        │
+│  │resql││    ││Resnd││    ││     ││推荐   │        │
 │  └─────┘└────┘└────┘└────┘└─────┘└───────┘        │
 └──────────────────────────────────────────────────┘
 ```
@@ -115,8 +116,8 @@ closet-agent/
 │   │   └── calendar.service.ts
 │   ├── ai/                      # AI 服务层
 │   │   ├── remove-bg.ts         # 去背景服务
-│   │   ├── vision.ts            # 视觉识别（智谱 MCP）
-│   │   ├── recommend.ts         # 搭配推荐（智谱 GLM）
+│   │   ├── vision.ts            # 视觉识别（智谱 REST API）
+│   │   ├── recommend.ts         # 搭配推荐（智谱 GLM REST API）
 │   │   └── prompts/             # Prompt 模板
 │   │       ├── classify.ts      # 分类识别 prompt
 │   │       └── recommend.ts     # 搭配推荐 prompt
@@ -270,7 +271,7 @@ enum OutfitSource {
 
 model User {
   id           String   @id @default(cuid())
-  phone        String   @unique
+  email        String   @unique   // 邮箱（唯一）
   members      Member[]
   items        ClothingItem[]
   templates    OutfitTemplate[]
@@ -393,109 +394,75 @@ model OutfitLogItem {
 - 部署阶段：`prisma migrate deploy`
 - Vercel Postgres → VPS PostgreSQL 迁移时：`prisma migrate` 兼容，导出数据 + 导入即可
 
+### 3.4 多租户数据隔离
+
+- Prisma middleware 层加全局 userId 过滤，所有查询自动注入 `where: { userId }`
+- 服务层所有写入操作以 userId 为强过滤条件
+- memberId 引用时必须二次校验归属（该 member 确实属于当前 userId）
+- 防止越权写入和越权读取
+
 ---
 
 ## 4. AI 服务层方案
 
+> 详细接入文档：
+> - 去背景：[remove-bg-guide.md](./remove-bg-guide.md)（iLoveAPI `removebackgroundimage`）
+> - 视觉识别：[vision-guide.md](./vision-guide.md)（智谱 `glm-4.6v-flash`）
+> - 搭配推荐：[recommend-guide.md](./recommend-guide.md)（智谱 `glm-4.7-flash`）
+
 ### 4.1 整体设计
 
 ```
-services/
-└── ai/
-    ├── remove-bg.ts      # 去背景（Remove.bg → Rembg）
-    ├── vision.ts          # 视觉识别（智谱 MCP）
-    ├── recommend.ts       # 搭配推荐（智谱 GLM）
-    └── prompts/
-        ├── classify.ts    # 分类 prompt 模板
-        └── recommend.ts   # 推荐 prompt 模板
+src/ai/
+├── remove-bg.ts      # 去背景（iLoveAPI）
+├── vision.ts          # 视觉识别（智谱 glm-4.6v-flash）
+├── recommend.ts       # 搭配推荐（智谱 glm-4.7-flash）
+└── prompts/
+    ├── classify.ts    # 分类识别 prompt
+    └── recommend.ts   # 搭配推荐 prompt
 ```
 
-所有 AI 调用统一封装，通过接口抽象，支持切换具体实现。
+所有 AI 调用统一封装，通过接口抽象。
 
-### 4.2 去背景服务
+### 4.2 服务汇总
+
+| 服务 | 模型/工具 | API 端点 | 详细文档 |
+|------|----------|---------|---------|
+| 去背景 | iLoveAPI `removebackgroundimage` | `api.ilovepdf.com` | [remove-bg-guide.md](./remove-bg-guide.md) |
+| 视觉识别 | 智谱 `glm-4.6v-flash`（免费） | `open.bigmodel.cn/api/paas/v4` | [vision-guide.md](./vision-guide.md) |
+| 搭配推荐 | 智谱 `glm-4.7-flash`（免费） | `open.bigmodel.cn/api/paas/v4` | [recommend-guide.md](./recommend-guide.md) |
+| 每日穿搭推荐 | 智谱 `glm-4.7-flash`（免费） | `open.bigmodel.cn/api/paas/v4` | [recommend-guide.md](./recommend-guide.md) |
+
+### 4.3 接口定义
 
 ```typescript
-// ai/remove-bg.ts
+// ai/remove-bg.ts — 详见 remove-bg-guide.md
 interface RemoveBgService {
   removeBackground(imageBuffer: Buffer): Promise<Buffer>;
 }
-```
 
-**Vercel 阶段**：调用 Remove.bg API
-- 免费额度：50 张/月
-- 超出后返回错误，前端提示用户稍后重试
-- 失败降级：使用原图继续录入流程
-
-**VPS 阶段**：调用自部署 Rembg
-- HTTP 调用本地 Rembg 服务
-- 无额度限制
-
-**切换策略**：环境变量 `BG_REMOVER=removebg|rembg`，代码通过工厂模式切换。
-
-### 4.3 视觉识别服务（智谱 MCP）
-
-```typescript
-// ai/vision.ts
+// ai/vision.ts — 详见 vision-guide.md
 interface VisionService {
   classify(imageBuffer: Buffer): Promise<ClassifyResult>;
 }
 
-interface ClassifyResult {
-  category: Category;
-  subCategory: SubCategory | null;
-  primaryColor: Color;
-  seasons: Season[];
-  pattern: Pattern;
-}
-```
-
-**调用流程：**
-1. 去背景后的图片传入智谱 MCP
-2. 使用预定义 prompt（附枚举值列表），要求 AI 严格返回枚举值
-3. 解析返回结果，校验所有字段是否在枚举范围内
-4. 不合法的值丢弃，标记为 null，交给用户手动填写
-
-**Prompt 核心策略：**
-- system prompt 中完整列出所有枚举值及其中文含义
-- 要求返回固定 JSON 格式
-- 明确指令："只能从以下选项中选择，不可自行编造"
-- subCategory 允许返回 null
-- seasons 至少返回一个
-
-### 4.4 搭配推荐服务（智谱 GLM）
-
-```typescript
-// ai/recommend.ts
+// ai/recommend.ts — 详见 recommend-guide.md
 interface RecommendService {
   suggestOutfit(params: RecommendParams): Promise<OutfitSuggestion[]>;
   suggestDailyOutfit(params: DailyRecommendParams): Promise<OutfitSuggestion[]>;
 }
-
-interface RecommendParams {
-  wardrobe: ClothingItemSummary[];
-  memberId: string;
-  occasion?: Occasion;
-  season?: Season;
-}
-
-interface DailyRecommendParams extends RecommendParams {
-  weather: { temp: number; condition: string };
-  recentOutfits: OutfitLogSummary[];  // 近 7 天穿搭记录
-}
-
-interface OutfitSuggestion {
-  name: string;
-  items: string[];       // clothing item IDs
-  reason: string;
-}
 ```
 
-**Prompt 策略：**
-- 传入衣物数据（仅 id + category + subCategory + color + seasons + pattern）
-- 传入可选偏好（季节、场景）
-- 要求返回的 item IDs 必须来自输入列表（服务端二次校验）
-- 每个方案附带推荐理由
-- 控制返回方案数量：2-3 个
+### 4.4 并行调用策略
+
+衣物录入时，去背景和视觉识别并行执行（Promise.all），均使用原图：
+
+```typescript
+const [bgResult, classifyResult] = await Promise.all([
+  removeBackground(imageBuffer),
+  classifyImage(imageBuffer),
+]);
+```
 
 ### 4.5 错误处理与降级
 
@@ -510,10 +477,10 @@ interface OutfitSuggestion {
 
 ### 4.6 成本控制
 
-- 每次录入：1 次去背景 + 1 次视觉识别 = 2 次 API 调用
+- 每次录入：1 次去背景（iLoveAPI）+ 1 次视觉识别（智谱）= 2 次 API 调用
 - 每次推荐：1 次 GLM 调用
 - 限制：单用户每日 AI 调用上限（可配置，建议初始值：录入 20 次 + 推荐 10 次）
-- 监控：记录每日 API 调用次数和成本
+- 监控：记录每日 API 调用次数
 
 ---
 
@@ -549,8 +516,9 @@ closet-bucket/
 2. 服务端生成 R2 预签名 PUT URL（有效期 5 分钟）
 3. 客户端直传图片到 R2
 4. 客户端确认上传完成，通知服务端
-5. 服务端处理图片（去背景、缩略图）
-6. 返回衣物记录
+5. 服务端并行处理：去背景 + 视觉识别（Promise.all，用原图）
+6. 服务端生成缩略图（Sharp）
+7. 返回衣物记录
 ```
 
 ### 5.4 缩略图生成
@@ -559,11 +527,34 @@ closet-bucket/
 - 规格：宽 400px，等比缩放，质量 80%，JPEG 格式
 - 原图和缩略图同时存储
 
-### 5.5 图片访问
+### 5.5 图片访问策略
 
-- 通过 R2 公开访问或自定义域名访问
-- 不使用签名 URL（频繁访问场景签名 URL 不合适）
-- 图片 URL 持久化在数据库中，删除衣物时异步清理 R2 文件
+R2 使用私有桶，按文件类型区分访问方式：
+
+| 文件类型 | 访问方式 | 理由 |
+|---------|---------|------|
+| 缩略图（thumbnail.jpg） | 公开访问（R2 自定义域名 + 公开前缀路径） | 高频访问，信息量低，隐私风险可控 |
+| 原图（original.jpg） | 预签名 URL（有效期 1 小时） | 隐私数据，按需访问 |
+| 去背景图（bg-removed.png） | 预签名 URL（有效期 1 小时） | 隐私数据 |
+
+**存储结构调整：**
+```
+closet-bucket/
+  public/                      # 公开目录（缩略图）
+    {userId}/
+      {itemId}/
+        thumbnail.jpg
+  private/                     # 私有目录（原图、去背景图）
+    {userId}/
+      {itemId}/
+        original.jpg
+        bg-removed.png
+```
+
+**访问逻辑：**
+- 列表页/卡片展示：使用缩略图公开 URL，无需签名
+- 查看大图/编辑页面：服务端按需生成原图签名 URL
+- 图片 URL（缩略图公开 URL）持久化在数据库中，删除衣物时异步清理 R2 文件
 
 ---
 
@@ -572,8 +563,8 @@ closet-bucket/
 ### 6.1 流程
 
 ```
-用户输入手机号
-→ 服务端调用腾讯云短信发送验证码
+用户输入邮箱
+→ 服务端通过 Resend 发送验证码邮件
 → 服务端存储验证码（Redis / 内存，有效期 5 分钟）
 → 用户输入验证码
 → 服务端校验验证码
@@ -588,20 +579,21 @@ closet-bucket/
 | 有效期 | 5 分钟 |
 | 发送间隔 | 60 秒 |
 | 格式 | 6 位数字 |
-| 每日上限 | 同一手机号 10 次/天 |
+| 每日上限 | 同一邮箱 10 次/天 |
 
 ### 6.3 JWT 策略
 
-- 存储方式：httpOnly cookie（防 XSS）
+- 存储方式：httpOnly + secure + sameSite=Strict cookie（防 XSS + 防 CSRF）
 - 有效期：7 天
-- Payload：`{ userId, phone }`
+- Payload：`{ userId, email }`
 - 中间件校验：`middleware.ts` 拦截 `(app)` 路由组，未登录重定向到 `/login`
 
 ### 6.4 V1 简化处理
 
-- 验证码存储：Vercel 阶段用内存 Map 或 Vercel KV（简单 KV 存储），VPS 阶段迁移到 Redis
+- 验证码存储：Vercel KV（Serverless 兼容，支持 TTL），VPS 阶段迁移到 Redis
 - 不做 Token 刷新机制（7 天过期后重新登录）
 - 不做多端登录控制
+- iOS PWA cookie 兼容性需真机验证
 
 ---
 
@@ -884,9 +876,10 @@ closet-bucket/
 | 框架 | Next.js |
 | 数据库 | Vercel Postgres (Neon) |
 | 存储 | Cloudflare R2 |
-| 短信 | 腾讯云短信 |
-| 去背景 | Remove.bg API |
-| AI | 智谱 MCP + 智谱 GLM |
+| 邮件 | Resend（免费额度 3000 封/月） |
+| 去背景 | iLoveAPI `removebackgroundimage` |
+| AI 视觉识别 | 智谱 `glm-4.6v-flash`（免费） |
+| AI 搭配推荐 | 智谱 `glm-4.7-flash`（免费） |
 | 天气 | Open-Meteo |
 | 域名 | 自定义域名（可选） |
 | 环境变量 | Vercel 环境变量管理 |
@@ -898,8 +891,8 @@ closet-bucket/
 | Next.js | PM2 部署 / Docker |
 | PostgreSQL | Vercel Postgres → 自建 PG |
 | R2 | 不变（继续用 R2） |
-| 去背景 | Remove.bg → Rembg 自部署 |
-| 短信 | 不变 |
+| 去背景 | 不变（iLoveAPI REST API） |
+| 邮件 | 不变（Resend） |
 | AI | 不变 |
 | 数据迁移 | `pg_dump` + `pg_restore` |
 
@@ -911,10 +904,7 @@ DATABASE_URL=
 
 # Auth
 JWT_SECRET=
-SMS_SECRET_ID=
-SMS_SECRET_KEY=
-SMS_APP_ID=
-SMS_SIGN_NAME=
+RESEND_API_KEY=                      # Resend API Key
 
 # Storage
 R2_ACCOUNT_ID=
@@ -923,13 +913,12 @@ R2_SECRET_ACCESS_KEY=
 R2_BUCKET_NAME=
 R2_PUBLIC_URL=
 
-# AI
-BG_REMOVER=removebg          # removebg | rembg
-REMOVEBG_API_KEY=
-REMBG_API_URL=               # VPS 阶段
-ZHIPU_MCP_API_KEY=
-ZHIPU_MCP_API_URL=
-ZHIPU_GLM_API_KEY=
+# AI Services
+ILOVE_PUBLIC_KEY=                  # iLoveAPI 公钥（详见 remove-bg-guide.md）
+ILOVE_SECRET_KEY=                  # iLoveAPI 密钥
+ILOVE_REGION=eu                    # iLoveAPI 地域
+ZHIPU_VISION_API_KEY=              # 智谱视觉识别（详见 vision-guide.md）
+ZHIPU_GLM_API_KEY=                 # 智谱搭配推荐（详见 recommend-guide.md）
 
 # Weather (无需 Key，但可配置城市)
 OPEN_METEO_API_URL=
