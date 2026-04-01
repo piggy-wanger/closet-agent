@@ -1,0 +1,239 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ==================== 枚举定义 ====================
+
+enum Category {
+  UPPER
+  LOWER
+  UNDERWEAR
+  SHOES
+  OUTERWEAR
+  ACCESSORY
+}
+
+enum SubCategory {
+  // 上装
+  TSHIRT
+  SHIRT
+  BLOUSE
+  SWEATSHIRT
+  HOODIE
+  SWEATER
+  TANK
+  POLO
+  // 下装
+  TROUSERS
+  WIDE_PANTS
+  SHORTS
+  LEGGINGS
+  SKIRT
+  DRESS
+  // 贴身衣物
+  BRA
+  UNDERPANTS
+  SOCKS
+  STOCKINGS
+  // 鞋靴
+  SNEAKERS
+  LEATHER
+  HEELS
+  FLATS
+  SANDALS
+  BOOTS
+  // 外套
+  JACKET
+  COAT
+  DOWN
+  PUFFER
+  BLAZER
+  CARDIGAN
+  // 配饰
+  HAT
+  SCARF
+  BAG
+  BELT
+  SUNGLASSES
+  EARRINGS
+  NECKLACE
+  RING
+  HAIR_ACCESSORY
+}
+
+enum Color {
+  WHITE
+  BLACK
+  LIGHT_GRAY
+  DARK_GRAY
+  RED
+  BLUE
+  NAVY
+  GREEN
+  ARMY_GREEN
+  YELLOW
+  ORANGE
+  PURPLE
+  PINK
+  BROWN
+  BEIGE
+  KHAKI
+  BURGUNDY
+  PALE_YELLOW
+  PATTERNED
+  MULTI
+}
+
+enum Season {
+  SPRING
+  SUMMER
+  AUTUMN
+  WINTER
+}
+
+enum Occasion {
+  CASUAL
+  BUSINESS
+  SPORT
+  FORMAL
+  HOME
+}
+
+enum Pattern {
+  SOLID
+  STRIPED
+  PLAID
+  PRINTED
+}
+
+enum OutfitSource {
+  MANUAL
+  AI
+  TEMPLATE
+}
+
+// ==================== 模型定义 ====================
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  members      Member[]
+  items        ClothingItem[]
+  templates    OutfitTemplate[]
+  outfitLogs   OutfitLog[]
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}
+
+model Member {
+  id           String   @id @default(cuid())
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name         String
+  avatar       String?
+  isDefault    Boolean  @default(false)
+  items        ClothingItem[]
+  templates    OutfitTemplate[]
+  outfitLogs   OutfitLog[]
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([userId])
+}
+
+model ClothingItem {
+  id           String      @id @default(cuid())
+  userId       String
+  user         User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  memberId     String
+  member       Member      @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  category     Category
+  subCategory  SubCategory?
+  primaryColor Color
+  seasons      Season[]
+  pattern      Pattern
+  imageUrl     String
+  thumbnailUrl String
+  brand        String?
+  note         String?
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+
+  templateItems OutfitTemplateItem[]
+  logItems      OutfitLogItem[]
+
+  @@index([userId])
+  @@index([memberId])
+  @@index([category])
+  @@index([primaryColor])
+}
+
+model OutfitTemplate {
+  id           String             @id @default(cuid())
+  userId       String
+  user         User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  memberId     String
+  member       Member             @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  name         String?
+  occasion     Occasion
+  items        OutfitTemplateItem[]
+  outfitLogs   OutfitLog[]
+  source       OutfitSource
+  createdAt    DateTime           @default(now())
+  updatedAt    DateTime           @updatedAt
+
+  @@index([userId])
+  @@index([memberId])
+}
+
+model OutfitTemplateItem {
+  id             String          @id @default(cuid())
+  templateId     String
+  template       OutfitTemplate  @relation(fields: [templateId], references: [id], onDelete: Cascade)
+  clothingItemId String
+  clothingItem   ClothingItem    @relation(fields: [clothingItemId], references: [id], onDelete: Cascade)
+  slot           Category
+
+  @@unique([templateId, clothingItemId])
+  @@index([templateId])
+}
+
+model OutfitLog {
+  id           String          @id @default(cuid())
+  userId       String
+  user         User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  memberId     String
+  member       Member          @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  date         DateTime        @db.Date
+  items        OutfitLogItem[]
+  source       OutfitSource
+  templateId   String?
+  template     OutfitTemplate? @relation(fields: [templateId], references: [id])
+  weatherInfo  Json?
+  note         String?
+  createdAt    DateTime        @default(now())
+
+  @@unique([userId, memberId, date])
+  @@index([userId])
+  @@index([memberId])
+  @@index([date])
+}
+
+model OutfitLogItem {
+  id             String   @id @default(cuid())
+  outfitLogId    String
+  outfitLog      OutfitLog @relation(fields: [outfitLogId], references: [id], onDelete: Cascade)
+  clothingItemId String
+  clothingItem   ClothingItem @relation(fields: [clothingItemId], references: [id])
+  thumbnailUrl   String
+  name           String
+  category       Category
+  slot           Category
+  color          Color
+
+  @@index([outfitLogId])
+}
